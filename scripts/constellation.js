@@ -2,17 +2,98 @@ const constellation = document.getElementById('constellation');
 const canvasContext = constellation.getContext('2d');
 const particles = [];
 
-const MINIMUM_CONNECTION_DISTANCE = 250;
+const MINIMUM_CONNECTION_RATIO = 0.25;
 const MINIMUM_PARTICLE_COUNT = 20;
 const PARTICLE_SPEED = 2;
+const PARTICLE_MIN_RATIO = 0.001;
+const PARTICLE_MAX_RATIO = 0.0025;
 const PARTICLE_COLLISION_ENABLED = true;
-const PARTICLE_COLLISION_DISTANCE = 35;
+const PARTICLE_BPM_THRESHOLD = 145;
+
+class BeatTempoEstimator {
+    // Initializes the rolling onset history used to estimate tempo.
+    constructor() {
+        this.reset();
+    }
+
+    // Clears stale timing after silence, playback gaps, or unreliable beats.
+    reset() {
+        this.bpm = null;
+        this.baseline = 0;
+        this.previousEnergy = 0;
+        this.rising = false;
+        this.lastTime = null;
+        this.lastBeat = null;
+        this.intervals = [];
+    }
+
+    // Estimates tempo from regularly spaced energy peaks; this is not authoritative track metadata.
+    sample(energy, time) {
+        if (this.lastTime !== null && (time < this.lastTime || time - this.lastTime > 0.25)) {
+            this.reset();
+        }
+        if (time === this.lastTime) {
+            return this.bpm;
+        }
+        const elapsed = this.lastTime === null ? 1 / 60 : time - this.lastTime;
+        this.lastTime = time;
+        this.baseline += (energy - this.baseline) * (1 - Math.exp(-elapsed / 0.5));
+
+        if (this.lastBeat !== null && time - this.lastBeat > 2) {
+            this.bpm = null;
+            this.intervals = [];
+            this.lastBeat = null;
+        }
+
+        const peak = this.rising && energy < this.previousEnergy
+            && this.previousEnergy > Math.max(0.04, this.baseline * 1.35);
+        if (peak && (this.lastBeat === null || time - this.lastBeat >= 60 / 220)) {
+            if (this.lastBeat !== null) {
+                const interval = time - this.lastBeat;
+                if (interval <= 1) {
+                    this.intervals.push(interval);
+                    if (this.intervals.length > 8) this.intervals.shift();
+                    if (this.intervals.length >= 4) {
+                        const sorted = [...this.intervals].sort((a, b) => {
+                            // Orders intervals numerically for a robust median.
+                            return a - b;
+                        });
+                        const median = sorted[Math.floor(sorted.length / 2)];
+                        const consistent = this.intervals.every((value) => {
+                            // Rejects irregular peaks rather than reporting a misleading tempo.
+                            return Math.abs(value - median) / median < 0.15;
+                        });
+                        this.bpm = consistent ? 60 / median : null;
+                        
+                    }
+                } else {
+                    this.intervals = [];
+                    //this.bpm = null;
+                }
+            }
+            console.log('Estimated BPM:', this.bpm);
+            this.lastBeat = time;
+        }
+        this.rising = energy > this.previousEnergy;
+        this.previousEnergy = energy;
+        return this.bpm;
+    }
+}
+
+// Keeps the existing movement below the threshold and scales faster tempos proportionally.
+function getTempoSpeedMultiplier(bpm) {
+    return bpm !== null && bpm > PARTICLE_BPM_THRESHOLD ? bpm / PARTICLE_BPM_THRESHOLD : 1;
+}
+
+const tempoEstimator = new BeatTempoEstimator();
+let estimatedBpm = null;
 
 let analyser;
 let frequencyData;
 let audioContext;
 const audioSources = new WeakMap();
 let animationFrame;
+let particleViewportSize = 0;
 
 // Matches the canvas resolution to the viewport and accounts for high-density screens.
 function resizeConstellation() {
@@ -22,12 +103,15 @@ function resizeConstellation() {
     constellation.style.width = `${window.innerWidth}px`;
     constellation.style.height = `${window.innerHeight}px`;
     canvasContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    updateParticleScale();
 }
 
 // Creates the moving dots and gives each one a random position, speed, and size.
 function createParticles() {
     particles.length = 0;
     const particleCount = Math.min(MINIMUM_PARTICLE_COUNT, Math.max(28, Math.floor(window.innerWidth / 24)));
+    const viewportSize = Math.min(window.innerWidth, window.innerHeight);
+    particleViewportSize = viewportSize;
 
     for (let index = 0; index < particleCount; index += 1) {
         particles.push({
@@ -35,9 +119,28 @@ function createParticles() {
             y: Math.random() * window.innerHeight,
             velocityX: (Math.random() - 0.5) * 0.24 * PARTICLE_SPEED,
             velocityY: (Math.random() - 0.5) * 0.24 * PARTICLE_SPEED,
-            size: Math.random() * 1.5 + 1
+            size: viewportSize * (
+                PARTICLE_MIN_RATIO + Math.random() * (PARTICLE_MAX_RATIO - PARTICLE_MIN_RATIO)
+            )
         });
     }
+}
+
+// Preserves each particle's relative size when the shorter viewport dimension changes.
+function updateParticleScale() {
+    const viewportSize = Math.min(window.innerWidth, window.innerHeight);
+    if (viewportSize <= 0) {
+        return;
+    }
+    for (let index = 0; index < particles.length; index += 1) {
+        const particle = particles[index];
+        if (particleViewportSize > 0) {
+            particle.size *= viewportSize / particleViewportSize;
+            particle.velocityY *= viewportSize / particleViewportSize;  // test
+            particle.velocityX *= viewportSize / particleViewportSize;  // test
+        }
+    }
+    particleViewportSize = viewportSize;
 }
 
 // Connects the audio element to the Web Audio analyser so frequency data can be read.
@@ -73,9 +176,10 @@ function drawParticleHole(particle, radius) {
         radius
     );
     shading.addColorStop(0, '#000000');
-    shading.addColorStop(0.65, '#000000');
+    //shading.addColorStop(0.65, '#000000');
     //shading.addColorStop(0.85, '#030608');
-    shading.addColorStop(0.85, '#37424b');
+    shading.addColorStop(0.75, '#000000');
+    shading.addColorStop(0.9, '#37424b');
     shading.addColorStop(1, '#152129');
 
     canvasContext.fillStyle = '#000000';
@@ -120,7 +224,12 @@ function drawHoleOverlaps(holes) {
     }
 }
 
-// Separates nearby centers and sends each pair outward on perpendicular paths.
+// Computes the same audio-reactive radius for collision detection and rendering.
+function getParticleRadius(particle, audioLevel, frequencyLevel) {
+    return particle.size * 2 * (1 + audioLevel * 4 + frequencyLevel * 8);
+}
+
+// Separates overlapping holes and reflects incoming velocities across the contact tangent.
 function resolveParticleCollisions(particleList) {
     if (!PARTICLE_COLLISION_ENABLED) {
         return;
@@ -132,25 +241,42 @@ function resolveParticleCollisions(particleList) {
             const dx = other.x - particle.x;
             const dy = other.y - particle.y;
             const distance = Math.hypot(dx, dy);
-            if (distance >= PARTICLE_COLLISION_DISTANCE) {
+            const collisionDistance = particle.radius + other.radius;
+            if (distance >= collisionDistance) {
                 continue;
             }
 
-            // Coincident centers use a fixed axis to avoid dividing by zero.
-            const normalX = distance === 0 ? 1 : dx / distance;
-            const normalY = distance === 0 ? 0 : dy / distance;
-            const separation = (PARTICLE_COLLISION_DISTANCE - distance) / 2;
+            const relativeX = particle.velocityX - other.velocityX;
+            const relativeY = particle.velocityY - other.velocityY;
+            const relativeSpeed = Math.hypot(relativeX, relativeY);
+            // Coincident centers use their relative motion, or a fixed axis if both are still.
+            const normalX = distance === 0 ? (relativeSpeed === 0 ? 1 : relativeX / relativeSpeed) : dx / distance;
+            const normalY = distance === 0 ? (relativeSpeed === 0 ? 0 : relativeY / relativeSpeed) : dy / distance;
+            const separation = (collisionDistance - distance) / 2;
             particle.x -= normalX * separation;
             particle.y -= normalY * separation;
             other.x += normalX * separation;
             other.y += normalY * separation;
 
-            const speed = Math.hypot(particle.velocityX, particle.velocityY);
-            const otherSpeed = Math.hypot(other.velocityX, other.velocityY);
-            particle.velocityX = (-normalX - normalY) * Math.SQRT1_2 * speed;
-            particle.velocityY = (-normalY + normalX) * Math.SQRT1_2 * speed;
-            other.velocityX = (normalX - normalY) * Math.SQRT1_2 * otherSpeed;
-            other.velocityY = (normalY + normalX) * Math.SQRT1_2 * otherSpeed;
+            // Resolve penetration without bouncing an already separating pair again.
+            if (relativeX * normalX + relativeY * normalY <= 0) {
+                continue;
+            }
+            const normalVelocity = particle.velocityX * normalX + particle.velocityY * normalY;
+            const otherNormalVelocity = other.velocityX * normalX + other.velocityY * normalY;
+            const scale = 2 * other.radius / collisionDistance;
+            const otherScale = 2 * particle.radius / collisionDistance;
+            const particle_velocityX = (particle.velocityX - 2 * normalVelocity * normalX) * scale;
+            const particle_velocityY = (particle.velocityY - 2 * normalVelocity * normalY) * scale;
+            const other_velocityX = (other.velocityX - 2 * otherNormalVelocity * normalX) * otherScale;
+            const other_velocityY = (other.velocityY - 2 * otherNormalVelocity * normalY) * otherScale;
+            particle.velocityX = particle_velocityX < 0 ? Math.max(-3.0, particle_velocityX) : Math.min(3.0, particle_velocityX);
+            particle.velocityY = particle_velocityY < 0 ? Math.max(-3.0, particle_velocityY) : Math.min(3.0, particle_velocityY);
+            other.velocityX = other_velocityX < 0 ? Math.max(-3.0, other_velocityX) : Math.min(3.0, other_velocityX);
+            other.velocityY = other_velocityY < 0 ? Math.max(-3.0, other_velocityY) : Math.min(3.0, other_velocityY);
+            const other_vect_speed = Math.sqrt(other.velocityX * other.velocityX + other.velocityY * other.velocityY);
+            const particle_vect_speed = Math.sqrt(particle.velocityX * particle.velocityX + particle.velocityY * particle.velocityY);
+            console.log(" other vector speed:", other_vect_speed.toFixed(3), "particle vector speed:", particle_vect_speed.toFixed(3));
         }
     }
 }
@@ -159,24 +285,36 @@ function resolveParticleCollisions(particleList) {
 function drawConstellation() {
     const width = window.innerWidth;
     const height = window.innerHeight;
+    const minimumConnectionDistance = Math.min(width, height) * MINIMUM_CONNECTION_RATIO;
     let audioLevel = 0;
 
     if (analyser) {
         analyser.getByteFrequencyData(frequencyData);
         audioLevel = frequencyData.reduce((total, value) => total + value, 0)
             / frequencyData.length / 255;
+        const bandCount = Math.min(4, frequencyData.length);
+        let energy = 0;
+        for (let index = 0; index < bandCount; index += 1) {
+            energy += frequencyData[index] / 255;
+        }
+        estimatedBpm = tempoEstimator.sample(energy / bandCount, audioContext.currentTime);
     }
 
+    const movementScale = (1 + audioLevel * 2) * getTempoSpeedMultiplier(estimatedBpm);
     canvasContext.clearRect(0, 0, width, height);
     // Moves each particle and wraps it around the viewport edges.
-    particles.forEach((particle) => {
-        particle.x += particle.velocityX * (1 + audioLevel * 2);
-        particle.y += particle.velocityY * (1 + audioLevel * 2);
+    particles.forEach((particle, index) => {
+        const frequencyLevel = analyser
+            ? frequencyData[index % frequencyData.length] / 255
+            : 0;
+        particle.radius = getParticleRadius(particle, audioLevel, frequencyLevel);
+        particle.x += particle.velocityX * movementScale;
+        particle.y += particle.velocityY * movementScale;
 
-        if (particle.x < -10) particle.x = width + 10;
-        if (particle.x > width + 10) particle.x = -10;
-        if (particle.y < -10) particle.y = height + 10;
-        if (particle.y > height + 10) particle.y = -10;
+        if (particle.x < -30) particle.x = width + 30;
+        if (particle.x > width + 30) particle.x = -30;
+        if (particle.y < -30) particle.y = height + 30;
+        if (particle.y > height + 30) particle.y = -30;
     });
 
     resolveParticleCollisions(particles);
@@ -187,7 +325,7 @@ function drawConstellation() {
             const distanceX = particle.x - otherParticle.x;
             const distanceY = particle.y - otherParticle.y;
             const distance = Math.sqrt(distanceX ** 2 + distanceY ** 2);
-            const connectionDistance = MINIMUM_CONNECTION_DISTANCE + audioLevel * 35;
+            const connectionDistance = minimumConnectionDistance * (1 + audioLevel * 0.14);
 
             if (distance < connectionDistance) {
                 canvasContext.strokeStyle = '#000000';
@@ -200,18 +338,10 @@ function drawConstellation() {
         });
     });
 
-    // Uses the overall level and a frequency band to make each particle pulse independently.
-    const holes = particles.map((particle, index) => {
-        const frequencyLevel = analyser
-            ? frequencyData[index % frequencyData.length] / 255
-            : 0;
-        const radius = particle.size * 2 * (1 + audioLevel * 4 + frequencyLevel * 8);
-        return { x: particle.x, y: particle.y, radius };
-    });
-    for (const hole of holes) {
+    for (const hole of particles) {
         drawParticleHole(hole, hole.radius);
     }
-    drawHoleOverlaps(holes);
+    drawHoleOverlaps(particles);
 
     animationFrame = requestAnimationFrame(drawConstellation);
 }
@@ -222,5 +352,5 @@ drawConstellation();
 window.addEventListener('resize', () => {
     // Rebuilds the canvas and particle positions after the viewport changes size.
     resizeConstellation();
-    createParticles();
+    //createParticles();
 });
