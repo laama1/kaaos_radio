@@ -4,6 +4,7 @@ $text-color: #f5f5f5;
 $accent-color: #55d9ff;
 $button-start: #00b8d9;
 $button-end: #72e6ff;
+$live-color: #ff6262;
 
 html {
     font-size: 14px;
@@ -115,6 +116,21 @@ pre {
         background: currentColor;
         mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='black' d='M3 9v6h4l5 4V5L7 9H3z'/%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' d='M15 8c3 2 3 6 0 8m3-11c5 4 5 10 0 14'/%3E%3C/svg%3E") center / contain no-repeat;
     }
+}
+
+.station-button[data-live='true'] {
+    color: $live-color;
+    border-color: rgba($live-color, 0.6);
+
+    &[aria-pressed='true'] {
+        background: $live-color;
+        color: $player-background;
+        box-shadow: 0 0.214286rem 1rem rgba($live-color, 0.25);
+    }
+}
+
+.radio-player[data-live='true'] .player-title {
+    color: $live-color;
 }
 
 .player-container {

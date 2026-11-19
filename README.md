@@ -37,6 +37,11 @@ the slide animation. Selecting the already-active station does nothing.
 All stations use the existing Icecast status endpoint for now-playing titles.
 A small speaker icon after a station label indicates actual playback, not
 selection. It disappears when playback pauses, buffers, ends, or fails.
+Call `radioPlayers.get('live').updateIsLive(true)` to mark a live broadcast:
+its station button and player title turn red. Pass `false` to restore normal
+colors. This flag is independent of playback and station selection.
+Standalone players can provide an optional `stationButton` DOM element
+to synchronize its live styling too.
 
 To add a standalone player, copy the `.radio-player` markup from the template in `index.html`,
 give its container a unique ID, and make the audio ID and volume input
@@ -85,15 +90,36 @@ old buffered content. Audio preloading is disabled while stopped.
 
 ## Particle collisions
 
+`MINIMUM_CONNECTION_RATIO` scales the connection distance to 25% of the
+shorter viewport dimension, updating automatically as the viewport changes.
+Audio levels extend this distance by up to 14%.
+
+`PARTICLE_MIN_RATIO` and `PARTICLE_MAX_RATIO` in `scripts/constellation.js`
+set base particle radii to 0.1%-0.25% of the shorter viewport dimension.
+Resizing the window or changing orientation recalculates sizes. The existing
+radius multiplier and audio-reactive pulsing still apply.
+
 `PARTICLE_SPEED` in `scripts/constellation.js` scales initial particle
 velocities. The default `2` doubles their original speed; `1` restores it.
-Audio-reactive movement and collision speed preservation still apply.
+Audio-reactive movement and radius-weighted collision speeds still apply.
+The analyser's low-frequency energy is also used to estimate BPM after at
+least five consistent beats. `estimatedBpm` is `null` until a reliable estimate
+is available. Above `PARTICLE_BPM_THRESHOLD` (145), movement gets an additional
+`estimatedBpm / 145` multiplier without changing stored velocities.
+Silence or irregular timing clears the estimate. This is a heuristic:
+half/double-tempo readings are possible, and simultaneous streams are analysed
+as a mix rather than as individual tracks.
 
 The constellation's `PARTICLE_COLLISION_ENABLED` flag in
-`scripts/constellation.js` enables collision responses. Centers closer than
-20 pixels are separated to 20 pixels and redirected onto mutually perpendicular,
-outward paths while keeping their speeds. This threshold is independent of
-the audio-reactive hole radius.
+`scripts/constellation.js` enables collision responses. Holes collide when
+their rendered edges overlap, using the sum of their current radii, including
+viewport scaling and audio-reactive growth. Overlapping holes are separated
+until their edges touch. Approaching particles reflect across the tangent at
+the contact point: head-on hits reverse direction, while glancing hits retain
+their tangential motion. Already separating pairs are not bounced again.
+Each reflected speed is multiplied by
+`2 * otherRadius / (radius + otherRadius)`: smaller holes accelerate,
+larger holes slow down, and equal-sized holes keep their speeds.
 
 ## Running tests
 

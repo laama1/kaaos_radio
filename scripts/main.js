@@ -28,6 +28,10 @@ for (const name of stationNames) {
         ...stations[name],
         statusUrl: 'https://stream.kaaosradio.fi:8001/status-json.xsl',
         beforePlay: setupAnalyser,
+        stationButton: Array.from(stationButtons).find((button) => {
+            // Associates live-state styling with this station only.
+            return button.dataset.station === name;
+        }),
         // Removes the station prefix from the now-playing title.
         titleFormatter(title) {
             return title.replace(/Kaaosradio 24h (.*?) - /, '');
@@ -59,6 +63,7 @@ function selectStation(name) {
     if (name === selectedStation) {
         return;
     }
+    console.log("Selecting station:", name);
 
     radioPlayer = radioPlayers.get(name);
     selectedStation = name;

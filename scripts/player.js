@@ -1,3 +1,5 @@
+const LIVE_MOUNT_POINT = '/stream';
+
 class IcecastStatusService {
     static services = new Map();
 
@@ -78,7 +80,8 @@ class IcecastPlayer {
         statusUrl = null,
         mount = null,
         titleFormatter = null,
-        beforePlay = null
+        beforePlay = null,
+        stationButton = null
     }) {
         if (typeof streamUrl !== 'string' || !streamUrl.trim()) {
             throw new Error('IcecastPlayer requires a streamUrl');
@@ -111,6 +114,8 @@ class IcecastPlayer {
         this.listeners = new AbortController();
         this.audio.preload = 'none';
         this.audio.src = sourceUrl.href;
+        this.stationButton = stationButton;
+        this.is_live = false;
 
         this.playPauseBtn.addEventListener('click', this.togglePlayback.bind(this), {
             signal: this.listeners.signal
@@ -209,6 +214,16 @@ class IcecastPlayer {
         this.volumeSlider.style.setProperty('--volume-level', `${volume}%`);
     }
 
+    // Synchronizes live-broadcast styling on this panel and its optional station button.
+    updateIsLive(value) {
+        this.is_live = Boolean(value);
+        if (this.mount == LIVE_MOUNT_POINT) {
+            //  hack, hardcoded /stream
+            this.container.setAttribute('data-live', String(this.is_live));
+            this.stationButton?.setAttribute('data-live', String(this.is_live));
+        }
+
+    }
     // Selects an exact Icecast mount from either the single-source or array status format.
     async updateNowPlaying(status) {
         if (this.destroyed || !this.statusUrl) {
@@ -238,6 +253,7 @@ class IcecastPlayer {
                     this.trackHistory.push(title);
                     this.currentTrackTitle = stream.title;
                     this.marqueeText.textContent = title;
+                    this.updateIsLive(true);
                 }
             }
         } catch (error) {
