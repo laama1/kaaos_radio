@@ -203,6 +203,28 @@ test('different status URLs have independent services', async () => {
     assert.equal(timers.size, 0);
 });
 
+// Keeps live styling synchronized without affecting another station or playback.
+test('live state updates the player and its station button and resets to normal', () => {
+    const { create } = fixture();
+    const button = new Control();
+    const player = create({ stationButton: button });
+    const other = create();
+    assert.equal(player.container.attributes['data-live'], 'false');
+    assert.equal(button.attributes['data-live'], 'false');
+    player.updateIsLive(true);
+    assert.equal(player.is_live, true);
+    assert.equal(player.container.attributes['data-live'], 'true');
+    assert.equal(button.attributes['data-live'], 'true');
+    assert.equal(other.container.attributes['data-live'], 'false');
+    assert.equal(player.audio.paused, true);
+    player.updateIsLive(false);
+    assert.equal(player.is_live, false);
+    assert.equal(player.container.attributes['data-live'], 'false');
+    assert.equal(button.attributes['data-live'], 'false');
+    player.destroy();
+    other.destroy();
+});
+
 // Confirms playback, controls, and source URLs remain independent.
 test('multiple instances isolate source, playback, volume, and destruction', async () => {
     const { create } = fixture();
