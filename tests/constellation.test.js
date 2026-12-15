@@ -24,6 +24,155 @@ function collisionFixture(enabled = true) {
     return context;
 }
 
+// Verifies trajectory samples are drawn at 100 ms intervals and history stays bounded.
+test('particle trajectories connect sampled positions every 100 ms', () => {
+    const context = collisionFixture();
+    context.lineEndpoints = [];
+    context.strokeTracker = { count: 0 };
+    vm.runInContext(`
+        canvasContext.beginPath = () => {};
+        canvasContext.moveTo = () => {};
+        canvasContext.lineTo = (x, y) => lineEndpoints.push([x, y]);
+        canvasContext.stroke = () => { strokeTracker.count += 1; };
+    `, context);
+    const particle = { x: 0, y: 0, size: 2, trajectory: [] };
+
+    context.drawParticleTrajectories([particle], 0);
+    particle.x = 5;
+    context.drawParticleTrajectories([particle], 99);
+    assert.equal(context.strokeTracker.count, 0);
+    context.drawParticleTrajectories([particle], 100);
+    assert.equal(context.strokeTracker.count, 1);
+    assert.deepEqual(Array.from(context.lineEndpoints, (point) => Array.from(point)), [[5, 0]]);
+    particle.x = 10;
+    context.drawParticleTrajectories([particle], 199);
+    assert.equal(context.strokeTracker.count, 2);
+    context.drawParticleTrajectories([particle], 200);
+    assert.equal(context.strokeTracker.count, 3);
+    assert.deepEqual(
+        Array.from(context.lineEndpoints.slice(-2), (point) => Array.from(point)),
+        [[5, 0], [10, 0]]
+    );
+
+    for (let time = 300; time <= 6100; time += 100) {
+        particle.x = time;
+        context.drawParticleTrajectories([particle], time);
+    }
+    assert.equal(particle.trajectory.length, 60);
+});
+
+// Checks range, direction, mass weighting, and frame-time scaling.
+test('particle gravity attracts nearby holes in proportion to base-size mass', () => {
+    const { applyParticleGravity } = collisionFixture();
+    const small = { x: 0, y: 0, size: 1, radius: 2, velocityX: 0, velocityY: 0 };
+    const large = { x: 8, y: 0, size: 2, radius: 4, velocityX: 0, velocityY: 0 };
+    applyParticleGravity([small, large], 1);
+    assert.ok(small.velocityX > 0);
+    assert.ok(large.velocityX < 0);
+    assert.ok(Math.abs(small.velocityX + 4 * large.velocityX) < 1e-12);
+    assert.equal(small.velocityY, 0);
+    assert.equal(large.velocityY, 0);
+
+    const initial = small.velocityX;
+    applyParticleGravity([small, large], 0.5);
+    assert.ok(Math.abs(small.velocityX - initial * 1.5) < 1e-12);
+    large.x = 10;
+    applyParticleGravity([small, large], 1);
+    assert.ok(small.velocityX > initial * 1.5);
+    const extendedVelocity = small.velocityX;
+    large.x = 14;
+    applyParticleGravity([small, large], 1);
+    assert.equal(small.velocityX, extendedVelocity);
+    large.x = 15;
+    applyParticleGravity([small, large], 1);
+    assert.equal(small.velocityX, extendedVelocity);
+});
+
+// Keeps coincident particles finite and measures range from audio-expanded edges.
+test('particle gravity handles coincident centers and rendered radii', () => {
+    const { applyParticleGravity } = collisionFixture();
+    const first = { x: 0, y: 0, size: 1, radius: 8, velocityX: 0, velocityY: 0 };
+    const second = { x: 0, y: 0, size: 1, radius: 8, velocityX: 0, velocityY: 0 };
+    applyParticleGravity([first, second], 1);
+    assert.equal(first.velocityX, 0);
+    assert.equal(second.velocityY, 0);
+    second.x = 17;
+    applyParticleGravity([first, second], 1);
+    assert.ok(first.velocityX > 0);
+    assert.ok(second.velocityX < 0);
+});
+
+// Signals actual overlaps before separating them, but not touching or distant pairs.
+test('particle overlap callback runs only for overlapping holes', () => {
+    const { resolveParticleCollisions } = collisionFixture();
+    let overlaps = 0;
+    // Counts overlap notifications.
+    function onOverlap() {
+        overlaps += 1;
+    }
+    const first = { x: 0, y: 0, radius: 5, velocityX: 0, velocityY: 0 };
+    const second = { x: 9, y: 0, radius: 5, velocityX: 0, velocityY: 0 };
+    resolveParticleCollisions([first, second], onOverlap);
+    assert.equal(overlaps, 1);
+    resolveParticleCollisions([first, second], onOverlap);
+    assert.equal(overlaps, 1);
+    second.x = 20;
+    resolveParticleCollisions([first, second], onOverlap);
+    assert.equal(overlaps, 1);
+    second.x = first.x;
+    collisionFixture(false).resolveParticleCollisions([first, second], onOverlap);
+    assert.equal(overlaps, 1);
+});
+
+// Verifies the slowdown uses elapsed time, keeps direction, and stops at magnitude 1.
+test('particle velocity slows down above magnitude 2', () => {
+    const { easeParticleVelocity } = collisionFixture();
+    const particle = { velocityX: -3, velocityY: 2 };
+    easeParticleVelocity(particle, 'velocityX', 100);
+    assert.equal(particle.velocityX, -3);
+    easeParticleVelocity(particle, 'velocityX', 600);
+    easeParticleVelocity(particle, 'velocityY', 600);
+    assert.ok(Math.abs(particle.velocityX - (-41 / 27)) < 1e-10);
+    assert.equal(particle.velocityY, 2);
+    easeParticleVelocity(particle, 'velocityX', 1100);
+    easeParticleVelocity(particle, 'velocityX', 2100);
+    assert.equal(particle.velocityX, -1);
+});
+
+// Ensures a new collision velocity takes precedence over an active slowdown.
+test('particle velocity easing respects later collision velocities', () => {
+    const { easeParticleVelocity } = collisionFixture();
+    const particle = { velocityX: -3, velocityY: 2.5 };
+    easeParticleVelocity(particle, 'velocityX', 0);
+    easeParticleVelocity(particle, 'velocityY', 0);
+    particle.velocityX = 0.5;
+    easeParticleVelocity(particle, 'velocityX', 500);
+    easeParticleVelocity(particle, 'velocityY', 500);
+    assert.equal(particle.velocityX, 0.5);
+    assert.ok(particle.velocityY > 1 && particle.velocityY < 2);
+    easeParticleVelocity(particle, 'velocityY', 1000);
+    assert.equal(particle.velocityY, 1);
+});
+
+// Checks both directions and keeps stationary or threshold components unchanged.
+test('particle velocity speeds up below magnitude 0.5 without inventing direction', () => {
+    const { easeParticleVelocity } = collisionFixture();
+    const particle = { velocityX: 0.25, velocityY: -0.25 };
+    const unchanged = { velocityX: 0, velocityY: -0.5 };
+    for (const component of ['velocityX', 'velocityY']) {
+        const direction = Math.sign(particle[component]);
+        easeParticleVelocity(particle, component, 100);
+        assert.equal(particle[component], direction * 0.25);
+        easeParticleVelocity(particle, component, 600);
+        assert.ok(Math.abs(particle[component] - direction * (29 / 36)) < 1e-10);
+        easeParticleVelocity(particle, component, 1100);
+        assert.equal(particle[component], direction);
+        easeParticleVelocity(unchanged, component, 100);
+        easeParticleVelocity(unchanged, component, 1100);
+    }
+    assert.deepEqual(unchanged, { velocityX: 0, velocityY: -0.5 });
+});
+
 // Checks realistic frame-sampled pulse timing on both sides of the speed threshold.
 test('tempo estimator measures rhythmic peaks and scales speed only above 145 BPM', () => {
     const context = collisionFixture();

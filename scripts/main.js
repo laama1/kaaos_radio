@@ -9,6 +9,9 @@ const playerTrack = document.getElementById('playerTrack');
 const playerTemplate = document.getElementById('radioPlayerTemplate');
 const stationNames = Object.keys(stations);
 const radioPlayers = new Map();
+const PARTICLE_OVERLAP_SOUND_ENABLED = false;
+const clickSound = new ClickSound();
+onParticleOverlap = playParticleOverlapSound;
 let radioPlayer;
 let selectedStation;
 
@@ -37,9 +40,28 @@ for (const name of stationNames) {
             return title.replace(/Kaaosradio 24h (.*?) - /, '');
         }
     }));
-    const audio = radioPlayers.get(name).audio;
+    const player = radioPlayers.get(name);
+    player.playPauseBtn.addEventListener('click', playClickSound, {
+        signal: player.listeners.signal
+    });
+    const audio = player.audio;
     for (const event of ['playing', 'pause', 'waiting', 'ended', 'error', 'emptied']) {
         audio.addEventListener(event, updateStationPlayback.bind(null, name));
+    }
+}
+
+// Plays feedback without interrupting the player's own click handler.
+function playClickSound() {
+    clickSound.play().catch((error) => {
+        // Reports audio failures independently of stream playback.
+        console.error('Unable to play click:', error);
+    });
+}
+
+// Plays overlap sounds only after a user gesture has unlocked the audio context.
+function playParticleOverlapSound() {
+    if (PARTICLE_OVERLAP_SOUND_ENABLED && clickSound.context?.state === 'running') {
+        playClickSound();
     }
 }
 

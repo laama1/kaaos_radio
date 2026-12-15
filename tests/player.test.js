@@ -483,6 +483,8 @@ test('station buttons slide persistent players without changing playback', async
     context.setupAnalyser = function setupAnalyser(audio) {
         hookAudio.push(audio);
     };
+    context.onParticleOverlap = null;
+    vm.runInContext(readFileSync(require.resolve('../scripts/click-sound.js'), 'utf8'), context);
     vm.runInContext(readFileSync(require.resolve('../scripts/main.js'), 'utf8'), context);
     let player = vm.runInContext('radioPlayer', context);
     const original = player;

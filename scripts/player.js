@@ -216,11 +216,15 @@ class IcecastPlayer {
 
     // Synchronizes live-broadcast styling on this panel and its optional station button.
     updateIsLive(value) {
+        const changed = this.is_live !== Boolean(value);
         this.is_live = Boolean(value);
-        if (this.mount == LIVE_MOUNT_POINT) {
+        if (changed && value == true && this.mount == LIVE_MOUNT_POINT) {
             //  hack, hardcoded /stream
             this.container.setAttribute('data-live', String(this.is_live));
             this.stationButton?.setAttribute('data-live', String(this.is_live));
+        } else if (changed && value == false) {
+            this.container.setAttribute('data-live', 'false');
+            this.stationButton?.setAttribute('data-live', 'false');
         }
 
     }

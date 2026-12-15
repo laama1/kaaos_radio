@@ -8,7 +8,13 @@ const PARTICLE_SPEED = 2;
 const PARTICLE_MIN_RATIO = 0.001;
 const PARTICLE_MAX_RATIO = 0.0025;
 const PARTICLE_COLLISION_ENABLED = true;
+const TRAJECTORY_SAMPLE_INTERVAL = 100;
+const TRAJECTORY_MAX_POINTS = 60;
+const PARTICLE_GRAVITY_STRENGTH = 0.002;
+const PARTICLE_GRAVITY_RANGE = 4;
 const PARTICLE_BPM_THRESHOLD = 145;
+const PARTICLE_VELOCITY_EASE_MS = 1000;
+const ENABLE_TRAJECTORY = true;
 
 class BeatTempoEstimator {
     // Initializes the rolling onset history used to estimate tempo.
@@ -94,6 +100,9 @@ let audioContext;
 const audioSources = new WeakMap();
 let animationFrame;
 let particleViewportSize = 0;
+let lastGravityFrameTime = null;
+let lastTrajectorySampleTime = null;
+let onParticleOverlap = null;
 
 // Matches the canvas resolution to the viewport and accounts for high-density screens.
 function resizeConstellation() {
@@ -104,6 +113,12 @@ function resizeConstellation() {
     constellation.style.height = `${window.innerHeight}px`;
     canvasContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     updateParticleScale();
+    particles.forEach((particle) => {
+        if (particle.trajectory) {
+            particle.trajectory.length = 0;
+        }
+    });
+    lastTrajectorySampleTime = null;
 }
 
 // Creates the moving dots and gives each one a random position, speed, and size.
@@ -119,6 +134,7 @@ function createParticles() {
             y: Math.random() * window.innerHeight,
             velocityX: (Math.random() - 0.5) * 0.24 * PARTICLE_SPEED,
             velocityY: (Math.random() - 0.5) * 0.24 * PARTICLE_SPEED,
+            trajectory: [],
             size: viewportSize * (
                 PARTICLE_MIN_RATIO + Math.random() * (PARTICLE_MAX_RATIO - PARTICLE_MIN_RATIO)
             )
@@ -229,8 +245,82 @@ function getParticleRadius(particle, audioLevel, frequencyLevel) {
     return particle.size * 2 * (1 + audioLevel * 4 + frequencyLevel * 8);
 }
 
+// Samples particle positions every 100 ms and draws a bounded line trail.
+function drawParticleTrajectories(particleList, time) {
+    if (!ENABLE_TRAJECTORY) {
+        return;
+    }
+
+    particleList.forEach((particle) => {
+        if (!Array.isArray(particle.trajectory)) {
+            particle.trajectory = [];
+        }
+    });
+
+    if (lastTrajectorySampleTime === null || time < lastTrajectorySampleTime) {
+        lastTrajectorySampleTime = time;
+        particleList.forEach((particle) => {
+            particle.trajectory = [{ x: particle.x, y: particle.y }];
+        });
+    } else if (time - lastTrajectorySampleTime >= TRAJECTORY_SAMPLE_INTERVAL) {
+        lastTrajectorySampleTime = time;
+        particleList.forEach((particle) => {
+            particle.trajectory.push({ x: particle.x, y: particle.y });
+            if (particle.trajectory.length > TRAJECTORY_MAX_POINTS) {
+                particle.trajectory.shift();
+            }
+        });
+    }
+
+    particleList.forEach((particle) => {
+        if (particle.trajectory.length === 0) {
+            particle.trajectory.push({ x: particle.x, y: particle.y });
+        }
+        if (particle.trajectory.length < 2) {
+            return;
+        }
+        canvasContext.beginPath();
+        canvasContext.moveTo(particle.trajectory[0].x, particle.trajectory[0].y);
+        for (let index = 1; index < particle.trajectory.length; index += 1) {
+            canvasContext.lineTo(particle.trajectory[index].x, particle.trajectory[index].y);
+        }
+        canvasContext.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+        canvasContext.lineWidth = Math.max(0.5, particle.size * 0.2);
+        canvasContext.stroke();
+    });
+}
+
+// Applies short-range attraction weighted by each particle's base-size mass.
+function applyParticleGravity(particleList, frameScale) {
+    for (let index = 0; index < particleList.length; index += 1) {
+        const particle = particleList[index];
+        for (let otherIndex = index + 1; otherIndex < particleList.length; otherIndex += 1) {
+            const other = particleList[otherIndex];
+            const dx = other.x - particle.x;
+            const dy = other.y - particle.y;
+            const distance = Math.hypot(dx, dy);
+            const largerSize = Math.max(particle.size, other.size);
+            const range = largerSize * PARTICLE_GRAVITY_RANGE;
+            const gap = Math.max(0, distance - particle.radius - other.radius);
+            if (distance === 0 || range === 0 || gap >= range) {
+                continue;
+            }
+
+            const acceleration = largerSize * PARTICLE_GRAVITY_STRENGTH * frameScale * (1 - gap / range);
+            const directionX = dx / distance;
+            const directionY = dy / distance;
+            const particlePull = acceleration * (other.size / largerSize) ** 2;
+            const otherPull = acceleration * (particle.size / largerSize) ** 2;
+            particle.velocityX += directionX * particlePull;
+            particle.velocityY += directionY * particlePull;
+            other.velocityX -= directionX * otherPull;
+            other.velocityY -= directionY * otherPull;
+        }
+    }
+}
+
 // Separates overlapping holes and reflects incoming velocities across the contact tangent.
-function resolveParticleCollisions(particleList) {
+function resolveParticleCollisions(particleList, onOverlap = null) {
     if (!PARTICLE_COLLISION_ENABLED) {
         return;
     }
@@ -246,6 +336,7 @@ function resolveParticleCollisions(particleList) {
                 continue;
             }
 
+            onOverlap?.();
             const relativeX = particle.velocityX - other.velocityX;
             const relativeY = particle.velocityY - other.velocityY;
             const relativeSpeed = Math.hypot(relativeX, relativeY);
@@ -281,8 +372,33 @@ function resolveParticleCollisions(particleList) {
     }
 }
 
+// Eases a slow or fast component toward magnitude 1 without changing its sign.
+function easeParticleVelocity(particle, component, time) {
+    const velocity = particle[component];
+    const key = `${component}Ease`;
+    let ease = particle[key];
+    if (!ease || velocity !== ease.lastVelocity) {
+        const magnitude = Math.abs(velocity);
+        if (magnitude === 0 || (magnitude >= 0.2 && magnitude <= 2.5)) {
+            if (ease) particle[key] = null;
+            return;
+        }
+        ease = { startTime: time, startVelocity: velocity, lastVelocity: velocity };
+        particle[key] = ease;
+    }
+
+    const progress = Math.min(1, (time - ease.startTime) / PARTICLE_VELOCITY_EASE_MS);
+    // Normalize the inverse-square curve so it reaches the target exactly at the end.
+    const remaining = (1 / (1 + progress) ** 2 - 0.25) / 0.75;
+    const target = Math.sign(ease.startVelocity);
+    const nextVelocity = target + (ease.startVelocity - target) * remaining;
+    particle[component] = nextVelocity;
+    ease.lastVelocity = nextVelocity;
+    if (progress === 1) particle[key] = null;
+}
+
 // Updates the constellation animation using audio levels to change movement and size.
-function drawConstellation() {
+function drawConstellation(time = 0) {
     const width = window.innerWidth;
     const height = window.innerHeight;
     const minimumConnectionDistance = Math.min(width, height) * MINIMUM_CONNECTION_RATIO;
@@ -308,16 +424,40 @@ function drawConstellation() {
             ? frequencyData[index % frequencyData.length] / 255
             : 0;
         particle.radius = getParticleRadius(particle, audioLevel, frequencyLevel);
+        easeParticleVelocity(particle, 'velocityX', time);
+        easeParticleVelocity(particle, 'velocityY', time);
         particle.x += particle.velocityX * movementScale;
         particle.y += particle.velocityY * movementScale;
 
-        if (particle.x < -30) particle.x = width + 30;
-        if (particle.x > width + 30) particle.x = -30;
-        if (particle.y < -30) particle.y = height + 30;
-        if (particle.y > height + 30) particle.y = -30;
+        let wrapped = false;
+        if (particle.x < -30) {
+            particle.x = width + 30;
+            wrapped = true;
+        }
+        if (particle.x > width + 30) {
+            particle.x = -30;
+            wrapped = true;
+        }
+        if (particle.y < -30) {
+            particle.y = height + 30;
+            wrapped = true;
+        }
+        if (particle.y > height + 30) {
+            particle.y = -30;
+            wrapped = true;
+        }
+        if (wrapped) {
+            particle.trajectory?.splice(0);
+        }
     });
 
-    resolveParticleCollisions(particles);
+    const gravityFrameScale = lastGravityFrameTime === null
+        ? 0
+        : Math.min(Math.max((time - lastGravityFrameTime) / (1000 / 60), 0), 3);
+    lastGravityFrameTime = time;
+    applyParticleGravity(particles, gravityFrameScale);
+    resolveParticleCollisions(particles, onParticleOverlap);
+    drawParticleTrajectories(particles, time);
 
     // Draws connections first so they cannot cross over the black particle holes.
     particles.forEach((particle, index) => {
