@@ -484,6 +484,13 @@ test('station buttons slide persistent players without changing playback', async
         hookAudio.push(audio);
     };
     context.onParticleOverlap = null;
+    // Keeps this player-focused test independent of the events API.
+    context.get_seuraavat = class {
+        // Avoids starting a network request during player initialization.
+        load() {}
+    };
+    // Ignores the site's station-selection log in this focused test.
+    context.console.log = function ignoreStationLog() {};
     vm.runInContext(readFileSync(require.resolve('../scripts/click-sound.js'), 'utf8'), context);
     vm.runInContext(readFileSync(require.resolve('../scripts/main.js'), 'utf8'), context);
     let player = vm.runInContext('radioPlayer', context);

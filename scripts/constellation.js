@@ -11,11 +11,11 @@ const PARTICLE_COLLISION_ENABLED = true;
 const TRAJECTORY_SAMPLE_INTERVAL = 100;
 const TRAJECTORY_MAX_POINTS = 60;
 const PARTICLE_GRAVITY_STRENGTH = 0.02;    // 0.002
-const PARTICLE_GRAVITY_RANGE = 8;
+const PARTICLE_GRAVITY_RANGE = 32;
 const PARTICLE_BPM_THRESHOLD = 145;
-const PARTICLE_VELOCITY_EASE_MS = 1000;
+const PARTICLE_VELOCITY_EASE_MS = 1500;
 const ENABLE_TRAJECTORY = true;
-const ENABLE_LINES_BETWEEN_PARTICLES = true;
+const ENABLE_LINES_BETWEEN_PARTICLES = false;
 
 class BeatTempoEstimator {
     // Initializes the rolling onset history used to estimate tempo.

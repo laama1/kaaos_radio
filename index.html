@@ -8,6 +8,7 @@
     <script src="scripts/constellation.js" defer></script>
     <script src="scripts/player.js" defer></script>
     <script src="scripts/click-sound.js" defer></script>
+    <script src="scripts/get_seuraavat.js" defer></script>
     <script src="scripts/main.js" defer></script>
     <!--script src="scripts/balloons.js" defer></script-->
     <title>kaaos.radio</title>
@@ -27,6 +28,39 @@
 <div class="player-container">
     <div class="player-track" id="playerTrack"></div>
 </div>
+
+<section class="upcoming-events-container" aria-labelledby="upcomingEventsTitle">
+    <div class="upcoming-events-header">
+        <h2 class="upcoming-events-title" id="upcomingEventsTitle">Upcoming events</h2>
+        <button
+            class="upcoming-events-toggle"
+            id="upcomingEventsToggle"
+            type="button"
+            aria-label="Show all upcoming events"
+            aria-expanded="false"
+            aria-controls="upcomingEventsList"
+            hidden
+        >
+            <span class="upcoming-events-arrow" aria-hidden="true"></span>
+        </button>
+    </div>
+    <div class="upcoming-events-list" id="upcomingEventsList" data-expanded="false" aria-live="polite">
+        <div id="upcomingEventsPrimary">
+            <p class="upcoming-events-empty">Loading upcoming events...</p>
+        </div>
+        <div class="upcoming-events-extra" id="upcomingEventsExtra" aria-hidden="true" inert>
+            <div class="upcoming-events-extra-content" id="upcomingEventsExtraContent"></div>
+        </div>
+    </div>
+</section>
+
+<template id="upcomingEventTemplate">
+    <article class="upcoming-event">
+        <h3 class="upcoming-event-title" data-event-title></h3>
+        <time class="upcoming-event-date" data-event-date></time>
+        <p class="upcoming-event-genre" data-event-genre></p>
+    </article>
+</template>
 
 <template id="radioPlayerTemplate">
 <section class="radio-player" aria-label="Radio player">

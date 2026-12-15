@@ -110,3 +110,5 @@ for (const button of stationButtons) {
 }
 
 selectStation('247stream');
+
+new get_seuraavat().load();

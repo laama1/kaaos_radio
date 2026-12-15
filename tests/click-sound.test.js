@@ -169,6 +169,11 @@ test('play/pause buttons share click feedback without blocking playback', async 
     const context = vm.createContext({
         IcecastPlayer: FakePlayer,
         ClickSound: FakeClickSound,
+        // Keeps this click-sound test independent of the upcoming-events API.
+        get_seuraavat: class {
+            // Avoids starting a network request during site initialization.
+            load() {}
+        },
         onParticleOverlap: null,
         // Supplies the unused visualizer hook.
         setupAnalyser() {},
