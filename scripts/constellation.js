@@ -10,11 +10,12 @@ const PARTICLE_MAX_RATIO = 0.0025;
 const PARTICLE_COLLISION_ENABLED = true;
 const TRAJECTORY_SAMPLE_INTERVAL = 100;
 const TRAJECTORY_MAX_POINTS = 60;
-const PARTICLE_GRAVITY_STRENGTH = 0.002;
-const PARTICLE_GRAVITY_RANGE = 4;
+const PARTICLE_GRAVITY_STRENGTH = 0.02;    // 0.002
+const PARTICLE_GRAVITY_RANGE = 8;
 const PARTICLE_BPM_THRESHOLD = 145;
 const PARTICLE_VELOCITY_EASE_MS = 1000;
 const ENABLE_TRAJECTORY = true;
+const ENABLE_LINES_BETWEEN_PARTICLES = true;
 
 class BeatTempoEstimator {
     // Initializes the rolling onset history used to estimate tempo.
@@ -459,24 +460,26 @@ function drawConstellation(time = 0) {
     resolveParticleCollisions(particles, onParticleOverlap);
     drawParticleTrajectories(particles, time);
 
-    // Draws connections first so they cannot cross over the black particle holes.
-    particles.forEach((particle, index) => {
-        particles.slice(index + 1).forEach((otherParticle) => {
-            const distanceX = particle.x - otherParticle.x;
-            const distanceY = particle.y - otherParticle.y;
-            const distance = Math.sqrt(distanceX ** 2 + distanceY ** 2);
-            const connectionDistance = minimumConnectionDistance * (1 + audioLevel * 0.14);
+    if (ENABLE_LINES_BETWEEN_PARTICLES) {
+        // Draws connections first so they cannot cross over the black particle holes.
+        particles.forEach((particle, index) => {
+            particles.slice(index + 1).forEach((otherParticle) => {
+                const distanceX = particle.x - otherParticle.x;
+                const distanceY = particle.y - otherParticle.y;
+                const distance = Math.sqrt(distanceX ** 2 + distanceY ** 2);
+                const connectionDistance = minimumConnectionDistance * (1 + audioLevel * 0.14);
 
-            if (distance < connectionDistance) {
-                canvasContext.strokeStyle = '#000000';
-                canvasContext.lineWidth = 1;
-                canvasContext.beginPath();
-                canvasContext.moveTo(particle.x, particle.y);
-                canvasContext.lineTo(otherParticle.x, otherParticle.y);
-                canvasContext.stroke();
-            }
+                if (distance < connectionDistance) {
+                    canvasContext.strokeStyle = '#000000';
+                    canvasContext.lineWidth = 1;
+                    canvasContext.beginPath();
+                    canvasContext.moveTo(particle.x, particle.y);
+                    canvasContext.lineTo(otherParticle.x, otherParticle.y);
+                    canvasContext.stroke();
+                }
+            });
         });
-    });
+    }
 
     for (const hole of particles) {
         drawParticleHole(hole, hole.radius);

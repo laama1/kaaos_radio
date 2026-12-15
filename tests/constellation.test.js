@@ -4,9 +4,14 @@ const { test } = require('node:test');
 const vm = require('node:vm');
 
 // Loads rendering helpers without starting the animation or requiring a browser.
-function collisionFixture(enabled = true) {
+function collisionFixture(enabled = true, linesEnabled = true, trajectoryEnabled = true) {
     const source = readFileSync(require.resolve('../scripts/constellation.js'), 'utf8')
-        .replace('const PARTICLE_COLLISION_ENABLED = true;', `const PARTICLE_COLLISION_ENABLED = ${enabled};`);
+        .replace('const PARTICLE_COLLISION_ENABLED = true;', `const PARTICLE_COLLISION_ENABLED = ${enabled};`)
+        .replace(
+            'const ENABLE_LINES_BETWEEN_PARTICLES = true;',
+            `const ENABLE_LINES_BETWEEN_PARTICLES = ${linesEnabled};`
+        )
+        .replace('const ENABLE_TRAJECTORY = true;', `const ENABLE_TRAJECTORY = ${trajectoryEnabled};`);
     const context = vm.createContext({
         document: {
             // Supplies the canvas context captured by the script's declarations.
@@ -352,6 +357,38 @@ test('connection distance scales with the shorter viewport dimension', () => {
             assert.equal(connections, distance < threshold ? 1 : 0);
         }
     }
+});
+
+// Ensures the particle-connection flag suppresses only nearby-particle lines.
+test('particle connections are not drawn when disabled', () => {
+    const context = collisionFixture(true, false, false);
+    let connections = 0;
+    context.window = { innerWidth: 100, innerHeight: 100 };
+    context.requestAnimationFrame = function requestAnimationFrame() {
+        // Avoids scheduling another frame during synchronous rendering tests.
+        return 1;
+    };
+    context.connections = {
+        // Counts rendered particle connections.
+        record() {
+            connections += 1;
+        }
+    };
+    vm.runInContext(`
+        canvasContext.clearRect = () => {};
+        canvasContext.beginPath = () => {};
+        canvasContext.moveTo = () => {};
+        canvasContext.lineTo = () => connections.record();
+        canvasContext.stroke = () => {};
+        drawParticleHole = () => {};
+        drawHoleOverlaps = () => {};
+        particles.push(
+            { x: 0, y: 0, velocityX: 0, velocityY: 0, size: 1 },
+            { x: 10, y: 0, velocityX: 0, velocityY: 0, size: 1 }
+        );
+        drawConstellation();
+    `, context);
+    assert.equal(connections, 0);
 });
 
 // Ensures resizing scales existing sizes without rerandomizing or compounding the scale.
