@@ -14,9 +14,30 @@ or in real time after every save, using "watch" parameter
 
 > npx sass --watch style.scss:style.css
 
+## Click sound
+
+`scripts/click-sound.js` defines `ClickSound`, which synthesizes a short click
+without an audio file. The site's play/pause buttons share one instance and play
+the sound when clicked. Overlapping particle holes also play a click while
+collision detection is enabled, after a play/pause click has unlocked audio.
+Set `PARTICLE_OVERLAP_SOUND_ENABLED` in `scripts/main.js` to `false` to disable
+particle overlap sounds without affecting play/pause clicks.
+For other controls, create an instance and call `play()` from a user gesture:
+
+```js
+const clickSound = new ClickSound();
+button.addEventListener('click', () => {
+    // Report audio initialization or playback failures.
+    clickSound.play().catch(error => console.error('Unable to play click:', error));
+});
+```
+
+Browsers may block or defer audio until a user gesture. `play()` returns a promise
+and rejects if Web Audio is unavailable or the audio context cannot resume.
+
 ## Reusable Icecast player
 
-`scripts/player.js` defines the standalone `IcecastPlayer` class.
+`scripts/player.js` defines the standalone `IcecastPlayer` class and the `IcecastStatusService` class
 `scripts/main.js` configures the existing station and its constellation hook.
 Load the class before your initialization script, using `defer` for both.
 
@@ -99,6 +120,12 @@ set base particle radii to 0.1%-0.25% of the shorter viewport dimension.
 Resizing the window or changing orientation recalculates sizes. The existing
 radius multiplier and audio-reactive pulsing still apply.
 
+Nearby particles attract each other according to mass proportional to the
+square of their base size. Gravity reaches up to four times the larger particle's
+base size beyond the rendered edges and fades to zero at that limit.
+`PARTICLE_GRAVITY_RANGE` controls that multiplier, and
+`PARTICLE_GRAVITY_STRENGTH` controls the strength.
+
 `PARTICLE_SPEED` in `scripts/constellation.js` scales initial particle
 velocities. The default `2` doubles their original speed; `1` restores it.
 Audio-reactive movement and radius-weighted collision speeds still apply.
@@ -120,6 +147,9 @@ their tangential motion. Already separating pairs are not bounced again.
 Each reflected speed is multiplied by
 `2 * otherRadius / (radius + otherRadius)`: smaller holes accelerate,
 larger holes slow down, and equal-sized holes keep their speeds.
+A velocity component with a magnitude above 2 or between 0 and 0.5 (exclusive)
+eases toward magnitude 1 over one second using an inverse-square curve,
+without changing its sign. Zero components stay at zero.
 
 ## Running tests
 
